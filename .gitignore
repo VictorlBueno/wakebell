@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tgz
+*.db
+*.db-*
+.wakebell/
+.env*
+.DS_Store
+coverage/

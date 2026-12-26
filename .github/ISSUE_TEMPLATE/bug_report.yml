@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove keys, private addresses and personal data before you send. For a security problem, use a private report instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it happen?
+      description: The bell you set, as a command or JSON, and what your agent answers.
+    validations:
+      required: true
+  - type: textarea
+    id: rings
+    attributes:
+      label: What do the rings say?
+      description: The output of `wakebell rings`, and the log of `wakebell start` around that time.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "`wakebell --version`, `node --version` and your system"
+      placeholder: 0.1.0, v24.1.0, macOS 26
+    validations:
+      required: true

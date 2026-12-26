@@ -1,0 +1,1140 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Wake Bell",
+    "version": "1",
+    "summary": "Scheduler for Agents",
+    "description": "A local alarm clock for AI agents: they set the time, Wake Bell calls them back when it's due. A **bell** is what an agent sets; a **ring** is one occasion of it.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:2355"
+    }
+  ],
+  "security": [
+    {
+      "key": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Whether Wake Bell is up",
+        "responses": {
+          "200": {
+            "description": "It is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "This document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/v1/bells": {
+      "get": {
+        "operationId": "listBells",
+        "summary": "List the bells, the next to ring first",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "enum": ["active", "paused", "finished"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bells",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["bells"],
+                  "properties": {
+                    "bells": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Bell"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addBell",
+        "summary": "Set a new bell",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BellInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/bells/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the bell",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getBell",
+        "summary": "Read a bell",
+        "responses": {
+          "200": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setBell",
+        "summary": "Set a bell with your own id",
+        "description": "Safe to repeat on every start of the agent: while the time stays the same, the next ring does too. Ids have 1 to 100 letters, digits, dots, dashes or underscores.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BellInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bell was replaced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The bell is new",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeBell",
+        "summary": "Remove a bell and the history of its rings",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/bells/{id}/pause": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the bell",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "pauseBell",
+        "summary": "Silence a bell until it is resumed",
+        "responses": {
+          "200": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/v1/bells/{id}/resume": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the bell",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "resumeBell",
+        "summary": "Ring again from now on",
+        "responses": {
+          "200": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/v1/bells/{id}/ring": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the bell",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "ringBell",
+        "summary": "Ring a bell now, to try it",
+        "responses": {
+          "202": {
+            "description": "The ring, about to be delivered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ring"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/rings": {
+      "get": {
+        "operationId": "listRings",
+        "summary": "List the rings, the latest first",
+        "parameters": [
+          {
+            "name": "bell",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "pending",
+                "delivering",
+                "waiting",
+                "done",
+                "failed",
+                "unanswered",
+                "superseded",
+                "skipped",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["rings"],
+                  "properties": {
+                    "rings": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Ring"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/v1/rings/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the ring",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRing",
+        "summary": "Read a ring",
+        "responses": {
+          "200": {
+            "description": "The ring",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ring"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/rings/{id}/done": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the ring",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "finishRing",
+        "summary": "Say the ring was dealt with: no more reminders or tries",
+        "responses": {
+          "200": {
+            "description": "The ring",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ring"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/rings/{id}/snooze": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the ring",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "snoozeRing",
+        "summary": "Be called again about this ring later",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["for"],
+                "properties": {
+                  "for": {
+                    "type": "string",
+                    "description": "How long from now.",
+                    "examples": ["10m", "1h30m"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ring",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ring"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "`wakebell token` prints it."
+      }
+    },
+    "responses": {
+      "Invalid": {
+        "description": "Something in the request is wrong; `field` says what",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The key is missing or wrong",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Not allowed, such as a command without --allow-commands",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "There is no such bell or ring",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "It cannot be done in the present state",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Call": {
+        "description": "Who is called when the bell rings.",
+        "oneOf": [
+          {
+            "title": "url",
+            "type": "object",
+            "required": ["url"],
+            "additionalProperties": false,
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "description": "Gets a POST with the ring. Any 2xx answer counts as received."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Sent with the call. The values are never shown again."
+              }
+            }
+          },
+          {
+            "title": "command",
+            "type": "object",
+            "required": ["command"],
+            "additionalProperties": false,
+            "description": "Only when Wake Bell was started with --allow-commands.",
+            "properties": {
+              "command": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The program and its arguments. It gets the ring as JSON on its standard input."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The folder it runs in, as a full path."
+              }
+            }
+          }
+        ]
+      },
+      "BellInput": {
+        "type": "object",
+        "required": ["call"],
+        "additionalProperties": false,
+        "description": "Exactly one of `at`, `in`, `every` and `cron`.",
+        "oneOf": [
+          {
+            "required": ["at"]
+          },
+          {
+            "required": ["in"]
+          },
+          {
+            "required": ["every"]
+          },
+          {
+            "required": ["cron"]
+          }
+        ],
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "at": {
+            "type": "string",
+            "description": "Once, at this ISO 8601 time. Without an offset it is read in `timezone`.",
+            "examples": ["2027-01-31T09:00:00-03:00", "2027-01-31T09:00"]
+          },
+          "in": {
+            "type": "string",
+            "description": "Once, this long from now.",
+            "examples": ["10m", "1h30m"]
+          },
+          "every": {
+            "type": "string",
+            "description": "Again and again, this far apart.",
+            "examples": ["10m", "1h30m"]
+          },
+          "cron": {
+            "type": "string",
+            "description": "Again and again: minute, hour, day, month and weekday, read in `timezone`.",
+            "examples": ["0 9 * * 1-5"]
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA name. The computer's own by default.",
+            "examples": ["Europe/Lisbon"]
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "A repeating bell ends at this time."
+          },
+          "only": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Limits a repeating bell to some days or hours, in the bell's time zone.",
+            "properties": {
+              "weekdays": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                }
+              },
+              "between": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "description": "From the first (included) to the second (not included). It may cross midnight.",
+                "examples": [["08:00", "22:00"]]
+              }
+            }
+          },
+          "call": {
+            "$ref": "#/components/schemas/Call"
+          },
+          "payload": {
+            "description": "Any JSON up to 64 KB, handed back to the agent as it came."
+          },
+          "missed": {
+            "enum": ["ring", "skip"],
+            "default": "ring",
+            "description": "What to do with a ring that came due while Wake Bell was off: ring once, late, or skip it."
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 10,
+            "description": "How many times to try again when the agent cannot be reached."
+          },
+          "timeout": {
+            "type": "string",
+            "description": "How long one call may take. 30s by default, 10m for a command.",
+            "examples": ["10m", "1h30m"]
+          },
+          "until_done": {
+            "type": "object",
+            "required": ["every", "times"],
+            "additionalProperties": false,
+            "description": "Keep calling until the agent says the ring is done.",
+            "properties": {
+              "every": {
+                "type": "string",
+                "description": "How long to wait for `done` before calling again.",
+                "examples": ["10m", "1h30m"]
+              },
+              "times": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "How many more calls to make before giving up."
+              }
+            }
+          }
+        },
+        "examples": [
+          {
+            "name": "Morning report",
+            "cron": "0 9 * * 1-5",
+            "timezone": "Europe/Lisbon",
+            "call": {
+              "url": "http://127.0.0.1:3000/ring"
+            },
+            "payload": {
+              "task": "morning-report"
+            }
+          }
+        ]
+      },
+      "Bell": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "timezone",
+          "call",
+          "payload",
+          "missed",
+          "retries",
+          "timeout",
+          "next_ring_at",
+          "last_ring_at",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": ["string", "null"]
+          },
+          "status": {
+            "enum": ["active", "paused", "finished"]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "For a bell that rings once."
+          },
+          "every": {
+            "type": "string"
+          },
+          "cron": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA name. The computer's own by default.",
+            "examples": ["Europe/Lisbon"]
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "A repeating bell ends at this time."
+          },
+          "only": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Limits a repeating bell to some days or hours, in the bell's time zone.",
+            "properties": {
+              "weekdays": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+                }
+              },
+              "between": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "description": "From the first (included) to the second (not included). It may cross midnight.",
+                "examples": [["08:00", "22:00"]]
+              }
+            }
+          },
+          "call": {
+            "$ref": "#/components/schemas/Call"
+          },
+          "payload": {
+            "description": "Any JSON up to 64 KB, handed back to the agent as it came."
+          },
+          "missed": {
+            "enum": ["ring", "skip"],
+            "default": "ring",
+            "description": "What to do with a ring that came due while Wake Bell was off: ring once, late, or skip it."
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 10,
+            "description": "How many times to try again when the agent cannot be reached."
+          },
+          "timeout": {
+            "type": "string",
+            "description": "How long one call may take. 30s by default, 10m for a command.",
+            "examples": ["10m", "1h30m"]
+          },
+          "until_done": {
+            "type": "object",
+            "required": ["every", "times"],
+            "additionalProperties": false,
+            "description": "Keep calling until the agent says the ring is done.",
+            "properties": {
+              "every": {
+                "type": "string",
+                "description": "How long to wait for `done` before calling again.",
+                "examples": ["10m", "1h30m"]
+              },
+              "times": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "How many more calls to make before giving up."
+              }
+            }
+          },
+          "next_ring_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "last_ring_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Ring": {
+        "type": "object",
+        "required": [
+          "id",
+          "bell",
+          "status",
+          "due_at",
+          "next_try_at",
+          "attempts",
+          "deliveries",
+          "last_error",
+          "delivered_at",
+          "finished_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bell": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "delivering",
+              "waiting",
+              "done",
+              "failed",
+              "unanswered",
+              "superseded",
+              "skipped",
+              "cancelled"
+            ]
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it should ring."
+          },
+          "next_try_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the agent is called next."
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "deliveries": {
+            "type": "integer"
+          },
+          "last_error": {
+            "type": ["string", "null"]
+          },
+          "delivered_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RingMessage": {
+        "type": "object",
+        "description": "What the agent receives.",
+        "required": ["ring", "bell", "name", "due_at", "late", "reminder", "payload"],
+        "properties": {
+          "ring": {
+            "type": "string"
+          },
+          "bell": {
+            "type": "string"
+          },
+          "name": {
+            "type": ["string", "null"]
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "late": {
+            "type": "boolean",
+            "description": "It rings more than a minute after its time."
+          },
+          "reminder": {
+            "type": "integer",
+            "description": "0 the first time; then how many times this ring was already delivered."
+          },
+          "payload": {}
+        }
+      },
+      "RingReply": {
+        "description": "What the agent may answer. Any other 2xx answer means \"received\".",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["done"],
+            "properties": {
+              "done": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["snooze"],
+            "properties": {
+              "snooze": {
+                "type": "string",
+                "description": "Call again about this ring, this long from now.",
+                "examples": ["10m", "1h30m"]
+              }
+            }
+          }
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "enum": [
+                  "invalid",
+                  "unauthorized",
+                  "forbidden",
+                  "not_found",
+                  "conflict",
+                  "too_large",
+                  "internal"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "ring": {
+      "post": {
+        "operationId": "onRing",
+        "summary": "Wake Bell calls the agent",
+        "description": "Signed as Standard Webhooks describes. A second try of the same delivery keeps its `webhook-id`.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "webhook-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook-timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook-signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RingMessage"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Received",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingReply"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

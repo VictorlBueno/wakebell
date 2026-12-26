@@ -1,0 +1,19 @@
+name: Idea
+description: Something Wake Bell could do for your agent
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What does your agent need to do?
+      description: The situation, more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it look?
