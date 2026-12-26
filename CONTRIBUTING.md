@@ -37,4 +37,4 @@ For maintainers:
 1. Move the "Unreleased" lines of `CHANGELOG.md` under the new version, and set it with `npm version <version> --no-git-tag-version`.
 2. Merge, then push a tag such as `v0.2.0`. The release workflow checks everything, publishes to npm and creates the GitHub release.
 
-The first time, the package must be published by hand, and this repository set as its [trusted publisher](https://docs.npmjs.com/trusted-publishers) on npm. From then on no npm password is stored here. Once it is on npm, change the install line of the README to `npm install -g wakebell`.
+This repository must be set as the [trusted publisher](https://docs.npmjs.com/trusted-publishers) of the package on npm, so no npm password is stored here.

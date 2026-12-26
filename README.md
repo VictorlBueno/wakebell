@@ -31,13 +31,8 @@ sequenceDiagram
 You need [Node.js](https://nodejs.org) 22.13 or newer.
 
 ```sh
-git clone https://github.com/VictorlBueno/wakebell.git
-cd wakebell
-npm install
-npm install -g .
+npm install -g wakebell
 ```
-
-Keep the folder: the `wakebell` command runs from it.
 
 Open three terminals:
 
