@@ -1,4 +1,6 @@
-# Wake Bell
+<h1 align="center">
+  <img src="https://raw.githubusercontent.com/VictorlBueno/wakebell/main/docs/images/banner.png" alt="Wake Bell: a local alarm clock for AI agents" width="800">
+</h1>
 
 **Scheduler for Agents.** A local alarm clock for AI agents: they set the time, Wake Bell calls them back when it's due. No AI inside, no tokens spent waiting.
 
