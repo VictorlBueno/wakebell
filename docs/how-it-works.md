@@ -28,7 +28,7 @@ stateDiagram-v2
 
 It may also end as:
 
-- `superseded`: the bell rang again before this ring was over. The new one takes its place.
+- `superseded`: the bell rang again before this ring was over. The new one takes its place and, if the agent never heard of the old one, counts it in `missed_times`.
 - `cancelled`: the bell was paused or got another time.
 - `skipped`: it was missed, and the bell has `missed: "skip"`.
 
@@ -43,6 +43,8 @@ An answer outside `2xx`, no answer within `timeout`, or a command that ends with
 - `every` counts from the moment the bell was set, so it does not drift when a call is slow.
 - `cron` has five fields and follows the wall clock of its time zone. On the night the clock goes forward, a daily time that does not exist rings right after the gap. On the night it goes back, a time that happens twice rings once.
 - `only.between` includes the first time and not the second, and may cross midnight. The weekday is that of the ring itself: with `mon` and `22:00-02:00`, Monday at 01:00 counts and Tuesday at 01:00 does not.
+- `only` limits the times of the bell. A ring that comes late, a second try and a reminder may fall outside of it: the agent sees `late` and decides. With `missed: "skip"`, nothing comes late after the computer was off.
+- A skipped ring leaves no record. A moved one keeps its place in the count: the ones after it stay as they were.
 - A bell without a `timezone` keeps the one the computer had when it was set.
 
 ## The file

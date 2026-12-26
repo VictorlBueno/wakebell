@@ -25,6 +25,8 @@ export interface UntilDone {
 /** What an agent sends to set a bell. Exactly one of `at`, `in`, `every` and `cron`. */
 export interface BellInput {
   name?: string;
+  /** Labels to find it by, such as `["health"]`. */
+  tags?: string[];
   /** Once, at this time (ISO 8601). Without an offset it is read in `timezone`. */
   at?: string;
   /** Once, this long from now: `"10m"`, `"1h30m"`. */
@@ -51,11 +53,22 @@ export interface BellInput {
   until_done?: UntilDone;
 }
 
+/** What to change in a bell: the fields left out stay as they are, and `null` clears one. */
+export type BellChanges = { [Field in keyof BellInput]?: BellInput[Field] | null };
+
+export interface BellFilter {
+  status?: BellStatus;
+  /** A part of the name. Capitals and accents do not matter. */
+  name?: string;
+  tag?: string;
+}
+
 export type BellStatus = "active" | "paused" | "finished";
 
 export interface Bell {
   id: string;
   name: string | null;
+  tags: string[];
   status: BellStatus;
   at?: string;
   every?: string;
@@ -71,6 +84,8 @@ export interface Bell {
   timeout: string;
   until_done?: UntilDone;
   next_ring_at: string | null;
+  /** Only when the next ring was moved: the time it had. */
+  moved_from?: string;
   last_ring_at: string | null;
   created_at: string;
   updated_at: string;
@@ -104,6 +119,8 @@ export interface Ring {
   bell: string;
   status: RingStatus;
   due_at: string;
+  /** Earlier times of the bell the agent was never told of, because this ring took their place. Up to 1000. */
+  missed_times: number;
   next_try_at: string | null;
   attempts: number;
   deliveries: number;
@@ -121,9 +138,39 @@ export interface RingMessage {
   due_at: string;
   /** It rings more than a minute after its time: Wake Bell or the agent was off. */
   late: boolean;
+  /** Earlier times of the same bell this ring stands for: they came due while Wake Bell or the agent was off. */
+  missed_times: number;
   /** 0 the first time; then how many times this ring was already delivered. */
   reminder: number;
   payload: Json;
+}
+
+export interface AgendaInput {
+  /** ISO 8601 time or day. Now by default. */
+  from?: string;
+  /** ISO 8601 time or day, not included. One day after `from` by default. */
+  to?: string;
+  /** For times without an offset. The computer's own by default. */
+  timezone?: string;
+  /** 100 by default, at most 500. */
+  limit?: number;
+}
+
+/** What is to come in a period, the earliest first. */
+export interface Agenda {
+  from: string;
+  to: string;
+  calls: AgendaCall[];
+  /** There are more than `limit` in this period. */
+  more: boolean;
+}
+
+export interface AgendaCall {
+  at: string;
+  bell: string;
+  name: string | null;
+  /** Set when it is a ring called again: snoozed, not done yet, or not delivered. */
+  ring: string | null;
 }
 
 /** What an agent may answer to a ring. Anything else counts as "received". */

@@ -6,7 +6,17 @@ import { WakeBellClient } from "./client.ts";
 import { WakeBellError } from "./errors.ts";
 import { DEFAULT_PORT, home, readOrMakeSecret, readOrMakeToken, readSecret, readToken } from "./home.ts";
 import { verify } from "./signature.ts";
-import type { Bell, BellInput, BellStatus, Json, Ring, RingStatus, Weekday } from "./types.ts";
+import type {
+  Agenda,
+  Bell,
+  BellChanges,
+  BellInput,
+  BellStatus,
+  Json,
+  Ring,
+  RingStatus,
+  Weekday,
+} from "./types.ts";
 import { VERSION } from "./version.ts";
 
 const HELP = `Wake Bell ${VERSION}. Scheduler for Agents.
@@ -20,6 +30,7 @@ const HELP = `Wake Bell ${VERSION}. Scheduler for Agents.
     who    --url http://127.0.0.1:3000/ring | -- command and its arguments
     also   --id my-bell              Your own id; setting it again replaces the bell
            --payload '{"any":"json"}'
+           --tag health              To find it later; can be repeated
            --timezone Europe/Lisbon
            --until 2027-12-31T23:59
            --weekdays mon,tue,wed
@@ -28,8 +39,15 @@ const HELP = `Wake Bell ${VERSION}. Scheduler for Agents.
            --missed skip             Do not ring late
            --retries 10  --timeout 30s  --header "Name: value"
 
-  wakebell list [--status active]    The bells, the next to ring first
+  wakebell list [--status active] [--name part] [--tag health]
+                                     The bells, the next to ring first
+  wakebell agenda [--from 2027-01-31] [--to 2027-02-01]
+                                     What is to come: the next day by default
   wakebell show <bell or ring>
+  wakebell change <bell> [--name]    Change only what you write, with the options of add
+  wakebell skip <bell> [--until 2027-02-01]
+                                     Leave out the next ring, or all before a day
+  wakebell move <bell> <time>        Give only the next ring another time
   wakebell pause | resume | remove <bell>
   wakebell ring <bell>               Ring it now
   wakebell rings [bell] [--status failed] [--limit 20]
@@ -57,6 +75,10 @@ const OPTIONS = {
   cron: { type: "string" },
   url: { type: "string" },
   id: { type: "string" },
+  name: { type: "string" },
+  tag: { type: "string", multiple: true },
+  from: { type: "string" },
+  to: { type: "string" },
   payload: { type: "string" },
   timezone: { type: "string" },
   until: { type: "string" },
@@ -101,10 +123,15 @@ function json(value: string): Json {
 }
 
 function bellFrom(name: string | undefined, values: Values, command: string[] | undefined): BellInput {
-  if (values.url !== undefined && command) throw new UsageError("use --url or a command after --, not both");
   if (values.url === undefined && !command?.length) {
     throw new UsageError("say who to call: --url http://..., or a command after --");
   }
+  return fieldsFrom(name, values, command) as BellInput;
+}
+
+function fieldsFrom(name: string | undefined, values: Values, command: string[] | undefined): BellChanges {
+  if (values.url !== undefined && command) throw new UsageError("use --url or a command after --, not both");
+  if (values.header && values.url === undefined) throw new UsageError("--header goes with --url");
   const headers = (values.header ?? []).map((line) => {
     const colon = line.indexOf(":");
     if (colon < 1) throw new UsageError('--header must be like "Name: value"');
@@ -120,6 +147,7 @@ function bellFrom(name: string | undefined, values: Values, command: string[] | 
   return JSON.parse(
     JSON.stringify({
       name,
+      tags: values.tag,
       at,
       in: values.in,
       every,
@@ -130,7 +158,9 @@ function bellFrom(name: string | undefined, values: Values, command: string[] | 
       only: Object.keys(only).length > 0 ? only : undefined,
       call: command
         ? { command, cwd: process.cwd() }
-        : { url: values.url, headers: headers.length > 0 ? Object.fromEntries(headers) : undefined },
+        : values.url === undefined
+          ? undefined
+          : { url: values.url, headers: headers.length > 0 ? Object.fromEntries(headers) : undefined },
       payload: values.payload === undefined ? undefined : json(values.payload),
       missed: values.missed,
       retries: values.retries === undefined ? undefined : number(values.retries, "retries"),
@@ -162,6 +192,14 @@ function showBells(bells: Bell[]): string {
     ["ID", "NAME", "STATUS", "WHEN", "NEXT RING"],
     ...bells.map((b) => [b.id, b.name ?? "-", b.status, when(b), local(b.next_ring_at)]),
   ]);
+}
+
+function showAgenda({ from, to, calls, more }: Agenda): string {
+  if (calls.length === 0) return `Nothing from ${local(from)} to ${local(to)}.`;
+  const rows = calls.map((c) => [local(c.at), c.bell, c.name ?? "-", c.ring ? "again" : ""]);
+  return (
+    table([["TIME", "BELL", "NAME", ""], ...rows]) + (more ? "\nThere is more; use --limit or --to." : "")
+  );
 }
 
 function showRings(rings: Ring[]): string {
@@ -275,15 +313,36 @@ async function run(argv: string[]): Promise<void> {
   const printRing = (ring: Ring) => print(ring, showRings([ring]));
   switch (action) {
     case "add": {
-      const input = bellFrom(first, values, command);
+      const input = bellFrom(first ?? values.name, values, command);
       return printBell(
         values.id === undefined ? await client.add(input) : await client.set(values.id, input),
       );
     }
     case "list": {
-      const bells = await client.list({ status: values.status as BellStatus | undefined });
+      const bells = await client.list({
+        status: values.status as BellStatus | undefined,
+        name: values.name,
+        tag: values.tag?.[0],
+      });
       return print(bells, showBells(bells));
     }
+    case "agenda": {
+      const { from, to, timezone } = values;
+      const limit = values.limit === undefined ? undefined : number(values.limit, "limit");
+      const agenda = await client.agenda({ from, to, timezone, limit });
+      return print(agenda, showAgenda(agenda));
+    }
+    case "change": {
+      const changes = fieldsFrom(values.name, values, command);
+      if (Object.keys(changes).length === 0) throw new UsageError("say what to change, such as --every 2h");
+      return printBell(await client.change(need(first, "bell"), changes));
+    }
+    case "skip":
+      return printBell(await client.skip(need(first, "bell"), values.until));
+    case "move":
+      return printBell(
+        await client.move(need(first, "bell"), need(second, "time, such as 2027-01-31T09:00")),
+      );
     case "show": {
       const id = need(first, "bell or ring");
       const found = await (/^ring_[0-9a-f]{16}$/.test(id) ? client.getRing(id) : client.get(id));

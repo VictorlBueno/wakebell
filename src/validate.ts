@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { parseDuration } from "./duration.ts";
+import { formatDuration, parseDuration } from "./duration.ts";
 import { invalid } from "./errors.ts";
 import {
   checkCron,
@@ -15,6 +15,7 @@ import type { Call, Json, Only, Weekday } from "./types.ts";
 /** A bell as it is stored: everything checked, durations in milliseconds. */
 export interface Definition {
   name: string | null;
+  tags: string[];
   schedule: Schedule;
   call: Call;
   payload: Json;
@@ -31,12 +32,11 @@ const JUST_PASSED = MINUTE;
 const LONGEST_CALL = 24 * 60 * MINUTE;
 const LARGEST_PAYLOAD = 64 * 1024;
 
+const WHEN = ["at", "in", "every", "cron"] as const;
 const FIELDS = [
   "name",
-  "at",
-  "in",
-  "every",
-  "cron",
+  "tags",
+  ...WHEN,
   "timezone",
   "until",
   "only",
@@ -50,8 +50,11 @@ const FIELDS = [
 
 type Fields = Record<string, unknown>;
 
+/** Shown in place of the header values. */
+export const HIDDEN = "(hidden)";
+
 /** Unknown fields are refused: a typo in "until_done" must not pass in silence. */
-function object(value: unknown, field: string, allowed: string[]): Fields {
+export function object(value: unknown, field: string, allowed: string[]): Fields {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return invalid(field, "must be an object");
   }
@@ -79,6 +82,13 @@ export function checkId(id: unknown): string {
     return invalid("id", "must have 1 to 100 letters, digits, dots, dashes or underscores");
   }
   return id;
+}
+
+function checkTags(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20)
+    return invalid("tags", "must be a list of at most 20 texts");
+  return [...new Set(value.map((tag) => text(tag, "tags", 50)))];
 }
 
 function checkOnly(value: unknown): Only {
@@ -122,6 +132,9 @@ function checkHeaders(value: unknown): Record<string, string> {
     }
     if (typeof content !== "string" || content.length > 4_096 || !/^[\t\x20-\x7e]*$/.test(content)) {
       invalid("call.headers", `"${name}" must be a plain text of at most 4096 characters`);
+    }
+    if (content === HIDDEN) {
+      invalid("call.headers", `"${name}" is what Wake Bell shows, not the value; write the value again`);
     }
   }
   return Object.fromEntries(entries);
@@ -175,6 +188,33 @@ function checkPayload(value: unknown): Json {
   return JSON.parse(json);
 }
 
+const usualTimeout = (call: Call) => ("command" in call ? 10 * MINUTE : 30 * SECOND);
+
+/** The bell an agent would send to get `current` with these changes. */
+export function merge(current: Definition, changes: unknown): Fields {
+  const given = object(changes, "bell", FIELDS);
+  const { schedule: s, until_done: again, timeout, ...rest } = current;
+  const time = (value: number | undefined) => value && new Date(value).toISOString();
+  const length = (value: number | undefined) => value && formatDuration(value);
+  const input: Fields = {
+    ...rest,
+    at: time(s.at),
+    every: length(s.every),
+    cron: s.cron,
+    timezone: s.timezone,
+    until: time(s.until),
+    only: s.only,
+    timeout: timeout === usualTimeout(current.call) ? undefined : length(timeout),
+    until_done: again && { every: length(again.every), times: again.times },
+  };
+  const isGiven = (field: string) => given[field] !== undefined && given[field] !== null;
+  if (WHEN.some(isGiven)) for (const field of WHEN) delete input[field];
+  // The limits of a repeating bell mean nothing once it rings only once.
+  if (isGiven("at") || isGiven("in")) for (const field of ["until", "only"]) delete input[field];
+  for (const [field, value] of Object.entries(given)) input[field] = value ?? undefined;
+  return input;
+}
+
 /** The same time and limits, whenever the count of an `every` began. */
 function sameSchedule(a: Schedule, b: Schedule): boolean {
   const key = (s: Schedule) => JSON.stringify([s.at, s.every, s.cron, s.timezone, s.until, s.only]);
@@ -193,9 +233,9 @@ export function define(
   const input = object(value, "bell", FIELDS);
   const timezone = input.timezone === undefined ? localTimezone() : checkTimezone(input.timezone);
 
-  const when = ["at", "in", "every", "cron"].filter((k) => input[k] !== undefined);
+  const when = WHEN.filter((k) => input[k] !== undefined);
   if (when.length !== 1) return invalid("bell", 'must have exactly one of "at", "in", "every" and "cron"');
-  const kind = when[0] as "at" | "in" | "every" | "cron";
+  const kind = when[0]!;
   const once = kind === "at" || kind === "in";
 
   let schedule: Schedule = { timezone };
@@ -203,7 +243,9 @@ export function define(
   if (kind === "in") schedule.at = now + parseDuration(input.in, "in");
   if (kind === "every") {
     schedule.every = parseDuration(input.every, "every");
-    schedule.from = now + schedule.every;
+    // New limits do not move the times of a bell that keeps its pace.
+    schedule.from =
+      current?.schedule.every === schedule.every ? current.schedule.from! : now + schedule.every;
   }
   if (kind === "cron") schedule.cron = checkCron(input.cron, timezone);
   for (const field of ["until", "only"]) {
@@ -221,16 +263,12 @@ export function define(
   if (input.missed !== undefined && input.missed !== "ring" && input.missed !== "skip") {
     return invalid("missed", 'must be "ring" or "skip"');
   }
-  const timeout =
-    input.timeout === undefined
-      ? "command" in call
-        ? 10 * MINUTE
-        : 30 * SECOND
-      : parseDuration(input.timeout, "timeout");
+  const timeout = input.timeout === undefined ? usualTimeout(call) : parseDuration(input.timeout, "timeout");
   if (timeout > LONGEST_CALL) return invalid("timeout", "must be at most 24h");
 
   const definition: Definition = {
     name: input.name === undefined || input.name === null ? null : text(input.name, "name", 200),
+    tags: checkTags(input.tags),
     schedule,
     call,
     payload: checkPayload(input.payload),

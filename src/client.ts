@@ -1,6 +1,15 @@
 import { type ErrorCode, WakeBellError } from "./errors.ts";
 import { DEFAULT_URL, readToken } from "./home.ts";
-import type { Bell, BellInput, BellStatus, Ring, RingStatus } from "./types.ts";
+import type {
+  Agenda,
+  AgendaInput,
+  Bell,
+  BellChanges,
+  BellFilter,
+  BellInput,
+  Ring,
+  RingStatus,
+} from "./types.ts";
 
 export { WakeBellError } from "./errors.ts";
 export { verify } from "./signature.ts";
@@ -31,12 +40,16 @@ export class WakeBellClient {
     return this.#send("PUT", `/v1/bells/${encodeURIComponent(id)}`, input);
   }
 
+  change(id: string, changes: BellChanges): Promise<Bell> {
+    return this.#send("PATCH", `/v1/bells/${encodeURIComponent(id)}`, changes);
+  }
+
   get(id: string): Promise<Bell> {
     return this.#send("GET", `/v1/bells/${encodeURIComponent(id)}`);
   }
 
-  async list(filter: { status?: BellStatus } = {}): Promise<Bell[]> {
-    return (await this.#send<{ bells: Bell[] }>("GET", `/v1/bells${query(filter)}`)).bells;
+  async list(filter: BellFilter = {}): Promise<Bell[]> {
+    return (await this.#send<{ bells: Bell[] }>("GET", `/v1/bells${query({ ...filter })}`)).bells;
   }
 
   remove(id: string): Promise<void> {
@@ -49,6 +62,18 @@ export class WakeBellClient {
 
   resume(id: string): Promise<Bell> {
     return this.#send("POST", `/v1/bells/${encodeURIComponent(id)}/resume`);
+  }
+
+  skip(id: string, until?: string): Promise<Bell> {
+    return this.#send("POST", `/v1/bells/${encodeURIComponent(id)}/skip`, { until });
+  }
+
+  move(id: string, to: string): Promise<Bell> {
+    return this.#send("POST", `/v1/bells/${encodeURIComponent(id)}/move`, { to });
+  }
+
+  agenda(input: AgendaInput = {}): Promise<Agenda> {
+    return this.#send("GET", `/v1/agenda${query({ ...input })}`);
   }
 
   ring(id: string): Promise<Ring> {

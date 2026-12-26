@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { httpAgent, tempFolder } from "./helpers.ts";
+import { atEnd, httpAgent, tempFolder } from "./helpers.ts";
 
 const CLI = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -26,7 +26,7 @@ function setUp(t: TestContext) {
 
   async function start(...args: string[]) {
     const child = spawn(process.execPath, [CLI, "start", "--port", "0", ...args], { env });
-    t.after(() => stop(child, "SIGKILL"));
+    atEnd(t, () => stop(child, "SIGKILL"));
     let log = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (text) => (log += text));
     while (!log.includes("Bells and keys")) {
@@ -93,6 +93,33 @@ describe("the command", () => {
     }
   });
 
+  it("finds, changes, skips and moves bells, and shows the agenda", async (t) => {
+    const { run, start } = setUp(t);
+    await start();
+    const url = ["--url", "http://127.0.0.1:9/ring"];
+    const often = ["--every", "1h", "--between", "00:00-23:59", "--tag", "work", "--tag", "api"];
+    const bell = JSON.parse((await run("add", "Check", "--id", "check", ...often, ...url, "--json")).out);
+    assert.deepEqual(bell.tags, ["work", "api"]);
+    await run("add", "Other", "--in", "2d", ...url);
+
+    assert.match((await run("list", "--tag", "api")).out, /^ID.*\ncheck[^\n]*$/);
+    assert.match((await run("list", "--name", "OTH")).out, /^ID.*\nbell_[^\n]*$/);
+    const changed = JSON.parse(
+      (await run("change", "check", "--name", "Look", "--every", "2h", "--json")).out,
+    );
+    assert.deepEqual([changed.name, changed.every, changed.tags], ["Look", "2h", ["work", "api"]]);
+    assert.deepEqual(changed.only, { between: ["00:00", "23:59"] });
+
+    const next = Date.parse(changed.next_ring_at);
+    const earlier = new Date(next - 60_000).toISOString();
+    assert.equal(JSON.parse((await run("move", "check", earlier, "--json")).out).next_ring_at, earlier);
+    const skipped = JSON.parse((await run("skip", "check", "--json")).out);
+    assert.ok(Date.parse(skipped.next_ring_at) > next);
+    assert.match((await run("agenda")).out, /^TIME +BELL +NAME\n.*check +Look/);
+    assert.match((await run("agenda", "--limit", "1")).out, /There is more/);
+    assert.match((await run("agenda", "--from", "2020-01-01", "--to", "2020-01-02")).out, /^Nothing from/);
+  });
+
   it("explains mistakes", async (t) => {
     const { run } = setUp(t);
     const url = ["--url", "http://127.0.0.1:9"];
@@ -102,6 +129,9 @@ describe("the command", () => {
       [["add", "--in", "1m", "--payload", "hello", ...url], 2, /--payload must be JSON/],
       [["add", "--soon", ...url], 2, /--soon/],
       [["done"], 2, /say which ring/],
+      [["change", "x"], 2, /say what to change/],
+      [["change", "x", "--header", "a: b"], 2, /--header goes with --url/],
+      [["move", "x"], 2, /say which time/],
       [["token"], 1, /there is no key yet/],
       [["list"], 1, /is "wakebell start" running\?|is not answering/],
     ];

@@ -2,7 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type ErrorCode, invalid, WakeBellError } from "./errors.ts";
-import type { BellInput, BellStatus, RingStatus } from "./types.ts";
+import type { AgendaInput, BellInput, BellStatus, RingStatus } from "./types.ts";
+import { object } from "./validate.ts";
 import { VERSION } from "./version.ts";
 import type { WakeBell } from "./wakebell.ts";
 
@@ -37,7 +38,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
 
 interface Request {
   id: string;
-  query: URLSearchParams;
+  query: Record<string, string | undefined>;
   /** The JSON body, `{}` when there is none. */
   body: () => Promise<Record<string, unknown>>;
 }
@@ -51,6 +52,8 @@ interface Route {
   method: string;
   /** As in openapi.json. */
   path: string;
+  /** What may come after the "?". */
+  query?: string[];
   run: (bells: WakeBell, request: Request) => Answer | Promise<Answer>;
 }
 
@@ -60,8 +63,9 @@ export const ROUTES: Route[] = [
   {
     method: "GET",
     path: "/v1/bells",
-    run: (bells, { query }) =>
-      ok({ bells: bells.list({ status: oneOf(query.get("status"), "status", BELL_STATUSES) }) }),
+    query: ["status", "name", "tag"],
+    run: (bells, { query: { status, name, tag } }) =>
+      ok({ bells: bells.list({ status: oneOf(status, "status", BELL_STATUSES), name, tag }) }),
   },
   {
     method: "POST",
@@ -76,6 +80,11 @@ export const ROUTES: Route[] = [
       const { bell, created } = bells.set(id, remote(await body()));
       return { status: created ? 201 : 200, body: bell };
     },
+  },
+  {
+    method: "PATCH",
+    path: "/v1/bells/{id}",
+    run: async (bells, { id, body }) => ok(bells.change(id, remote(await body()))),
   },
   {
     method: "DELETE",
@@ -93,30 +102,49 @@ export const ROUTES: Route[] = [
     run: (bells, { id }) => ({ status: 202, body: bells.ring(id) }),
   },
   {
+    method: "POST",
+    path: "/v1/bells/{id}/skip",
+    run: async (bells, { id, body }) =>
+      ok(bells.skip(id, object(await body(), "bell", ["until"]).until as string | undefined)),
+  },
+  {
+    method: "POST",
+    path: "/v1/bells/{id}/move",
+    run: async (bells, { id, body }) => ok(bells.move(id, object(await body(), "bell", ["to"]).to as string)),
+  },
+  {
+    method: "GET",
+    path: "/v1/agenda",
+    query: ["from", "to", "timezone", "limit"],
+    run: (bells, { query }) => ok(bells.agenda({ ...query, limit: limitOf(query.limit) } as AgendaInput)),
+  },
+  {
     method: "GET",
     path: "/v1/rings",
-    run: (bells, { query }) => {
-      const limit = query.get("limit") ?? "50";
-      if (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 500) {
-        return invalid("limit", "must be a whole number from 1 to 500");
-      }
-      const status = oneOf(query.get("status"), "status", RING_STATUSES);
-      return ok({
-        rings: bells.rings({ bell: query.get("bell") ?? undefined, status, limit: Number(limit) }),
-      });
-    },
+    query: ["bell", "status", "limit"],
+    run: (bells, { query: { bell, status, limit } }) =>
+      ok({
+        rings: bells.rings({ bell, status: oneOf(status, "status", RING_STATUSES), limit: limitOf(limit) }),
+      }),
   },
   { method: "GET", path: "/v1/rings/{id}", run: (bells, { id }) => ok(bells.getRing(id)) },
   { method: "POST", path: "/v1/rings/{id}/done", run: (bells, { id }) => ok(bells.done(id)) },
   {
     method: "POST",
     path: "/v1/rings/{id}/snooze",
-    run: async (bells, { id, body }) => ok(bells.snooze(id, (await body()).for as string)),
+    run: async (bells, { id, body }) =>
+      ok(bells.snooze(id, object(await body(), "bell", ["for"]).for as string)),
   },
 ];
 
-function oneOf<T extends string>(value: string | null, field: string, allowed: T[]): T | undefined {
-  if (value === null) return undefined;
+function limitOf(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const limit = /^\d{1,3}$/.test(value) ? Number(value) : 0;
+  return limit >= 1 && limit <= 500 ? limit : invalid("limit", "must be a whole number from 1 to 500");
+}
+
+function oneOf<T extends string>(value: string | undefined, field: string, allowed: T[]): T | undefined {
+  if (value === undefined) return undefined;
   return allowed.includes(value as T) ? (value as T) : invalid(field, `must be one of ${allowed.join(", ")}`);
 }
 
@@ -163,7 +191,13 @@ export function createApi(bells: WakeBell, { token }: ServerOptions): Server {
         known ? `${request.method} does not work here` : "there is nothing here",
       );
     }
-    return route.run(bells, { id: decode(parts[3]), query: url.searchParams, body: () => readBody(request) });
+    // A typo in a filter would pass for a real answer: everything, or the wrong day.
+    const query = object(Object.fromEntries(url.searchParams), "bell", route.query ?? []);
+    return route.run(bells, {
+      id: decode(parts[3]),
+      query: query as Record<string, string>,
+      body: () => readBody(request),
+    });
   }
 
   const server = createServer((request, response) => {

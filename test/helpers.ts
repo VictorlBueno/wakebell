@@ -11,9 +11,28 @@ export const MINUTE = 60 * SECOND;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 
+const cleanups = new WeakMap<TestContext, (() => unknown)[]>();
+
+/**
+ * Cleans up when the test ends, the latest first. `t.after` goes the other way: it would remove a folder
+ * before the program that uses it stops, which Windows refuses.
+ */
+export function atEnd(t: TestContext, cleanUp: () => unknown): void {
+  const known = cleanups.get(t);
+  if (known) {
+    known.push(cleanUp);
+    return;
+  }
+  const all = [cleanUp];
+  cleanups.set(t, all);
+  t.after(async () => {
+    for (const next of all.reverse()) await next();
+  });
+}
+
 export function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), "wakebell-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  atEnd(t, () => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
   return folder;
 }
 
@@ -37,7 +56,7 @@ export function setUp(
     },
     ...options,
   });
-  t.after(() => bells.close(0));
+  atEnd(t, () => bells.close(0));
   /** Lets time pass at once, as when a computer sleeps, and does not wait for the calls. */
   function move(ms: number): void {
     time += ms;
@@ -80,7 +99,7 @@ export async function httpAgent(
 
 export async function listen(t: TestContext, server: Server): Promise<string> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
+  atEnd(t, () => {
     server.closeAllConnections();
     server.close();
   });

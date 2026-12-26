@@ -21,6 +21,7 @@ sequenceDiagram
 
 - **Works with any agent.** A local HTTP API and a command line. Call an address, a command, or a function in your own program.
 - **Does not lose a ring.** Bells survive crashes, restarts and a sleeping laptop. If the agent is off, Wake Bell tries again for about six hours.
+- **A whole agenda.** Agents see what is to come, change one field, skip or move only the next ring, and find bells by name or tag.
 - **Rings until it is done.** For what matters, it calls again until the agent says it was dealt with.
 - **Private.** It only answers your own computer, asks for a key, signs every call it makes, and sends no telemetry.
 - **Small.** TypeScript, one dependency.
@@ -59,6 +60,7 @@ Ten seconds later the second terminal shows the ring, on one line. Here it is wi
   "name": "Stretch",
   "due_at": "2027-01-31T12:00:10.000Z",
   "late": false,
+  "missed_times": 0,
   "reminder": 0,
   "payload": { "task": "stretch" }
 }
@@ -93,21 +95,35 @@ curl -X PUT http://127.0.0.1:2355/v1/bells/morning-report \
 
 `PUT` with your own id is safe to repeat every time the agent starts: while the time stays the same, so does the next ring.
 
-| Field                         | What it does                                                                            |
-| ----------------------------- | --------------------------------------------------------------------------------------- |
-| `at`, `in`, `every` or `cron` | When it rings. Exactly one of them.                                                     |
-| `call`                        | Who is called: `{ "url", "headers" }` or `{ "command", "cwd" }`.                        |
-| `payload`                     | Any JSON up to 64 KB, handed back as it came.                                           |
-| `name`                        | For people to read.                                                                     |
-| `timezone`                    | IANA name, for `cron`, `only` and times without an offset. Default: the computer's.     |
-| `until`                       | A repeating bell ends here.                                                             |
-| `only`                        | Limits a repeating bell: `{ "weekdays": ["mon"], "between": ["08:00", "22:00"] }`.      |
-| `until_done`                  | `{ "every": "10m", "times": 5 }`: calls again until the agent says it is done.          |
-| `missed`                      | `ring` (default) rings once, late, when Wake Bell was off at the time. `skip` does not. |
-| `retries`                     | Tries after the first when the agent cannot be reached. Default: 10, about six hours.   |
-| `timeout`                     | How long one call may take. Default: `30s`, or `10m` for a command.                     |
+| Field                         | What it does                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------------------------- |
+| `at`, `in`, `every` or `cron` | When it rings. Exactly one of them.                                                           |
+| `call`                        | Who is called: `{ "url", "headers" }` or `{ "command", "cwd" }`.                              |
+| `payload`                     | Any JSON up to 64 KB, handed back as it came.                                                 |
+| `name`                        | For people to read.                                                                           |
+| `tags`                        | Labels to find it by, such as `["health"]`.                                                   |
+| `timezone`                    | IANA name, for `cron`, `only` and times without an offset. Default: the computer's.           |
+| `until`                       | A repeating bell ends here.                                                                   |
+| `only`                        | Days and hours of a repeating bell: `{ "weekdays": ["mon"], "between": ["08:00", "22:00"] }`. |
+| `until_done`                  | `{ "every": "10m", "times": 5 }`: calls again until the agent says it is done.                |
+| `missed`                      | `ring` (default) rings once, late, when Wake Bell was off at the time. `skip` does not.       |
+| `retries`                     | Tries after the first when the agent cannot be reached. Default: 10, about six hours.         |
+| `timeout`                     | How long one call may take. Default: `30s`, or `10m` for a command.                           |
 
-Every route is in the [API guide](docs/api.md) and in [openapi.json](openapi.json), which a running Wake Bell also serves at `/openapi.json`.
+## Keep the agenda
+
+```sh
+wakebell agenda                                      # what is to come in the next day
+wakebell agenda --from 2027-02-01 --to 2027-02-08    # or in any period
+wakebell list --tag health                           # find bells by --name, --tag or --status
+
+wakebell change deploy --every 2h --between 09:00-18:00    # only what you write changes
+wakebell skip morning-report                         # not tomorrow; the day after, as always
+wakebell skip morning-report --until 2027-02-15      # vacation
+wakebell move morning-report 2027-02-01T10:30        # later, this time only
+```
+
+Agents do the same over HTTP, with `GET /v1/agenda`, `PATCH /v1/bells/{id}`, and `POST` to `/v1/bells/{id}/skip` or `/move`. Every route is in the [API guide](docs/api.md) and in [openapi.json](openapi.json), which a running Wake Bell also serves at `/openapi.json`.
 
 ## Answer a ring
 
@@ -141,7 +157,7 @@ wakebell add "Check the deploy" --in 30m --payload '{"service":"api"}' -- \
   claude -p "Wake Bell rang. The ring is in the input: do what its payload asks."
 ```
 
-The command gets the ring as JSON on its standard input, and its id in `WAKEBELL_RING_ID`. Commands are off by default because whoever holds the key could then run any program as you.
+The command gets the ring as JSON on its standard input, and its id in `WAKEBELL_RING_ID`. On Windows, a program installed as a `.cmd` file needs `cmd /c` before it. Commands are off by default because whoever holds the key could then run any program as you.
 
 ## Inside your own program
 
@@ -170,15 +186,19 @@ You can wake yourself up later with Wake Bell, a local scheduler.
 - Once: `wakebell add "<name>" --in 10m --url http://127.0.0.1:3000/ring --payload '<json>'`
 - Again and again: use `--every 2h` or `--cron "0 9 * * 1-5"` in place of `--in`.
 - Put in the payload all you need to know when you wake up: you will not remember this conversation.
-- `wakebell list` shows your bells, and `wakebell remove <id>` removes one.
-  Never wait or poll in a loop. Set a bell and stop.
+- Only at some hours or days: add `--between 08:00-22:00` or `--weekdays mon,tue`.
+- `wakebell list` shows your bells, and `wakebell agenda` what is to come. Look before you set a new one.
+- `wakebell change <id>` changes only the options you write. `wakebell skip <id>` and `wakebell move <id> <time>`
+  touch only the next ring. `wakebell remove <id>` removes the bell.
+- A ring with `late: true` came after its time. `missed_times` says how many earlier ones it stands for.
+- Never wait or poll in a loop. Set a bell and stop.
 ```
 
 ## What it promises, and what it does not
 
 - **At least once.** A ring may come twice: if the agent works but its answer gets lost, Wake Bell cannot know. The `ring` id stays the same, so ignore one you already dealt with.
 - **One at a time.** A bell never has two calls going on. What comes due in the meantime becomes one ring, the latest.
-- **Late, not lost.** After the computer was off or asleep, many missed rings of a bell become a single one, marked `late`.
+- **Late, not lost.** After the computer was off or asleep, every bell that came due rings, marked `late`. Many missed rings of the same bell become a single one, the latest, and `missed_times` counts the others.
 - **On time while the computer is awake.** Wake Bell sleeps until the next ring and looks at the clock at least once a minute. After the computer itself wakes up, a missed ring may take that minute to come (`--check-every` changes it).
 - **It does not wake up a computer** that is off or asleep.
 - **One computer.** It is not a job queue for a cluster.

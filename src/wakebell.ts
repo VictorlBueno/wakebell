@@ -2,11 +2,31 @@ import { randomBytes } from "node:crypto";
 import { callAgent } from "./call.ts";
 import { formatDuration, parseDuration } from "./duration.ts";
 import { invalid, WakeBellError } from "./errors.ts";
-import { latestRing, nextRing } from "./schedule.ts";
+import {
+  checkTimezone,
+  countRings,
+  latestRing,
+  localTimezone,
+  nextRing,
+  parseDayOrTime,
+  parseTime,
+} from "./schedule.ts";
 import { checkSecret, newSecret } from "./signature.ts";
 import { type BellRow, type RingRow, Store } from "./store.ts";
-import type { Bell, BellInput, BellStatus, Ring, RingHandler, RingMessage, RingStatus } from "./types.ts";
-import { checkId, define } from "./validate.ts";
+import type {
+  Agenda,
+  AgendaCall,
+  AgendaInput,
+  Bell,
+  BellChanges,
+  BellFilter,
+  BellInput,
+  Ring,
+  RingHandler,
+  RingMessage,
+  RingStatus,
+} from "./types.ts";
+import { checkId, define, HIDDEN, merge } from "./validate.ts";
 
 export interface WakeBellOptions {
   /** The SQLite file, created when missing. `":memory:"` forgets everything on close. */
@@ -51,9 +71,14 @@ const WAITS = [
 const LATE = MINUTE;
 const KEPT_RINGS = 100;
 const KEPT_FINISHED = 30 * DAY;
+const MOST_MISSED = 1_000;
 
 const newId = (kind: string) => `${kind}_${randomBytes(8).toString("hex")}`;
 const iso = (time: number | null) => (time === null ? null : new Date(time).toISOString());
+/** For searching: without capitals and accents. */
+const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+/** The time the schedule goes on from after the next ring, which may have been moved. */
+const nextOwnTime = (bell: BellRow) => Math.max(bell.next_at!, bell.moved_from ?? 0);
 
 interface Ongoing {
   controller: AbortController;
@@ -129,8 +154,19 @@ export class WakeBell {
    */
   set(id: string, input: BellInput): { bell: Bell; created: boolean } {
     checkId(id);
-    const now = this.#now();
     const current = this.#store.bell(id);
+    return { bell: this.#set(id, input, current), created: !current };
+  }
+
+  /** Changes only these fields of a bell. A paused one stays paused. */
+  change(id: string, changes: BellChanges): Bell {
+    const current = this.#bell(id);
+    const input = merge(current.definition, changes) as unknown as BellInput;
+    return this.#set(id, input, current, current.status === "paused");
+  }
+
+  #set(id: string, input: BellInput, current?: BellRow, paused = false): Bell {
+    const now = this.#now();
     const { definition, sameTime } = define(input, now, current?.definition);
     if ("command" in definition.call && !this.#allowCommands) {
       throw new WakeBellError(
@@ -144,8 +180,9 @@ export class WakeBell {
         ? { ...current, definition, updated_at: now }
         : {
             id,
-            status: "active",
-            next_at: definition.schedule.at ?? nextRing(definition.schedule, now),
+            status: paused ? "paused" : "active",
+            next_at: paused ? null : (definition.schedule.at ?? nextRing(definition.schedule, now)),
+            moved_from: null,
             last_at: current?.last_at ?? null,
             definition,
             created_at: current?.created_at ?? now,
@@ -156,7 +193,7 @@ export class WakeBell {
       if (current && !sameTime) this.#cancelRings(id, now);
     });
     this.#wake();
-    return { bell: showBell(bell), created: !current };
+    return showBell(bell);
   }
 
   get(id: string): Bell {
@@ -164,8 +201,51 @@ export class WakeBell {
   }
 
   /** The next to ring first. */
-  list(filter: { status?: BellStatus } = {}): Bell[] {
-    return this.#store.bells(filter.status).map(showBell);
+  list({ status, name, tag }: BellFilter = {}): Bell[] {
+    return this.#store
+      .bells(status)
+      .filter(({ definition: d }) => name === undefined || plain(d.name ?? "").includes(plain(name)))
+      .filter(({ definition: d }) => tag === undefined || d.tags.includes(tag))
+      .map(showBell);
+  }
+
+  /** What is to come in a period: the next day by default. What already rang is in `rings`. */
+  agenda(input: AgendaInput = {}): Agenda {
+    const timezone = input.timezone === undefined ? localTimezone() : checkTimezone(input.timezone);
+    const now = this.#now();
+    const from = input.from === undefined ? now : parseDayOrTime(input.from, "from", timezone);
+    const to = input.to === undefined ? from + DAY : parseDayOrTime(input.to, "to", timezone);
+    if (to <= from) invalid("to", 'must be after "from"');
+    const limit = input.limit ?? 100;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500)
+      invalid("limit", "must be a whole number from 1 to 500");
+
+    // Each bell gives its times one by one, and the earliest of all goes next.
+    const bells = this.#store.bells("active").map((bell) => {
+      const next =
+        bell.next_at! >= from
+          ? bell.next_at!
+          : nextRing(bell.definition.schedule, Math.max(from - 1, nextOwnTime(bell)));
+      return { bell, next };
+    });
+    const again = this.#store.comingRings(from, to, limit + 1);
+    const calls: AgendaCall[] = [];
+    while (calls.length <= limit) {
+      let first: { bell: BellRow; next: number | null } | undefined;
+      for (const one of bells) if (one.next !== null && (!first || one.next < first.next!)) first = one;
+      const ring = again[0];
+      if (ring && (!first || ring.next_at! < first.next!)) {
+        again.shift();
+        const { name } = this.#bell(ring.bell).definition;
+        calls.push({ at: iso(ring.next_at)!, bell: ring.bell, name, ring: ring.id });
+        continue;
+      }
+      if (!first || first.next! >= to) break;
+      const { bell, next } = first;
+      calls.push({ at: iso(next)!, bell: bell.id, name: bell.definition.name, ring: null });
+      first.next = nextRing(bell.definition.schedule, Math.max(next!, nextOwnTime(bell)));
+    }
+    return { from: iso(from)!, to: iso(to)!, calls: calls.slice(0, limit), more: calls.length > limit };
   }
 
   /** Removes a bell and the history of its rings. */
@@ -179,7 +259,7 @@ export class WakeBell {
     const bell = this.#bell(id);
     if (bell.status === "finished") throw new WakeBellError("conflict", "this bell has no more rings");
     const now = this.#now();
-    const paused: BellRow = { ...bell, status: "paused", next_at: null, updated_at: now };
+    const paused: BellRow = { ...bell, status: "paused", next_at: null, moved_from: null, updated_at: now };
     this.#store.transaction(() => {
       this.#store.saveBell(paused);
       this.#cancelRings(id, now);
@@ -204,6 +284,55 @@ export class WakeBell {
     this.#store.saveBell(resumed);
     this.#wake();
     return showBell(resumed);
+  }
+
+  /** Leaves out the next ring of a repeating bell, or all of them before `until`. */
+  skip(id: string, until?: string): Bell {
+    const bell = this.#repeating(id);
+    const { schedule } = bell.definition;
+    const own = bell.moved_from ?? bell.next_at!;
+    let next = nextRing(schedule, own);
+    if (until !== undefined) {
+      const end = parseDayOrTime(until, "until", schedule.timezone);
+      if (end <= bell.next_at!) invalid("until", `must be after the next ring, at ${iso(bell.next_at)}`);
+      next = nextRing(schedule, Math.max(end - 1, own));
+    }
+    return this.#plan(bell, {
+      next_at: next,
+      moved_from: null,
+      status: next === null ? "finished" : "active",
+    });
+  }
+
+  /** Gives only the next ring another time, before the one after it. The others stay as they are. */
+  move(id: string, to: string): Bell {
+    const { schedule } = this.#bell(id).definition;
+    const next_at = parseTime(to, "to", schedule.timezone);
+    if (next_at <= this.#now()) invalid("to", "is in the past");
+    if (schedule.at !== undefined) return this.change(id, { at: iso(next_at)! });
+    const bell = this.#repeating(id);
+    const own = bell.moved_from ?? bell.next_at!;
+    const following = nextRing(schedule, own);
+    if (following !== null && next_at >= following) {
+      invalid("to", `must be before the ring after it, at ${iso(following)}; to leave some out, skip them`);
+    }
+    return this.#plan(bell, { next_at, moved_from: next_at === own ? null : own });
+  }
+
+  #repeating(id: string): BellRow {
+    const bell = this.#bell(id);
+    if (bell.definition.schedule.at !== undefined) {
+      throw new WakeBellError("conflict", "this bell rings only once; change, pause or remove it");
+    }
+    if (bell.status !== "active") throw new WakeBellError("conflict", `this bell is ${bell.status}`);
+    return bell;
+  }
+
+  #plan(bell: BellRow, change: Partial<BellRow>): Bell {
+    const planned = { ...bell, ...change, updated_at: this.#now() };
+    this.#store.saveBell(planned);
+    this.#wake();
+    return showBell(planned);
   }
 
   /** Rings a bell now, to try it. Its own times stay as they are. */
@@ -308,24 +437,30 @@ export class WakeBell {
   /** Writes the ring and the bell's next time together: a crash between them cannot lose or repeat one. */
   #comeDue(bell: BellRow, now: number): void {
     const { schedule, missed } = bell.definition;
-    // Many may have passed while the computer was off: they become one.
-    const due = schedule.at ?? latestRing(schedule, bell.next_at!, now);
-    const next = nextRing(schedule, Math.max(now, due));
+    // Many may have passed while the computer was off: they become one, the latest.
+    const own = bell.moved_from ?? bell.next_at!;
+    const second = nextRing(schedule, own);
+    const several = second !== null && second <= now;
+    const due = several ? latestRing(schedule, second, now) : bell.next_at!;
+    const passed = several ? 1 + countRings(schedule, second, due, MOST_MISSED) : 0;
+    const next = nextRing(schedule, Math.max(now, due, own));
     this.#store.transaction(() => {
-      const ring = this.#addRing(bell, due, now, missed === "skip" && now - due > LATE);
+      const ring = this.#addRing(bell, due, now, passed, missed === "skip" && now - due > LATE);
       this.#store.saveBell({
         ...bell,
         status: next === null ? "finished" : "active",
         next_at: next,
+        moved_from: null,
         last_at: ring.status === "skipped" ? bell.last_at : due,
         updated_at: now,
       });
     });
   }
 
-  #addRing(bell: BellRow, due: number, now: number, skip = false): RingRow {
+  #addRing(bell: BellRow, due: number, now: number, passed = 0, skip = false): RingRow {
     const existing = this.#store.ringAt(bell.id, due);
     if (existing) return existing;
+    const untold = skip ? 0 : this.#store.untoldTimes(bell.id);
     if (!skip) this.#store.endRings(bell.id, "superseded", now);
     const id = newId("ring");
     this.#store.addRing({
@@ -333,6 +468,7 @@ export class WakeBell {
       bell: bell.id,
       status: skip ? "skipped" : "pending",
       due_at: due,
+      missed_times: Math.min(passed + untold, MOST_MISSED),
       next_at: skip ? null : now,
       created_at: now,
       finished_at: skip ? now : null,
@@ -350,6 +486,7 @@ export class WakeBell {
       name: bell.definition.name,
       due_at: iso(ring.due_at)!,
       late: ring.deliveries === 0 && now - ring.due_at > LATE,
+      missed_times: ring.missed_times,
       reminder: ring.deliveries,
       payload: bell.definition.payload,
     };
@@ -487,12 +624,13 @@ function showBell({ definition: d, ...bell }: BellRow): Bell {
   if ("url" in call && call.headers) {
     call = {
       ...call,
-      headers: Object.fromEntries(Object.keys(call.headers).map((name) => [name, "(hidden)"])),
+      headers: Object.fromEntries(Object.keys(call.headers).map((name) => [name, HIDDEN])),
     };
   }
   return {
     id: bell.id,
     name: d.name,
+    tags: d.tags,
     status: bell.status,
     ...(at !== undefined && { at: iso(at)! }),
     ...(every !== undefined && { every: formatDuration(every) }),
@@ -509,6 +647,7 @@ function showBell({ definition: d, ...bell }: BellRow): Bell {
       until_done: { every: formatDuration(d.until_done.every), times: d.until_done.times },
     }),
     next_ring_at: iso(bell.next_at),
+    ...(bell.moved_from !== null && { moved_from: iso(bell.moved_from)! }),
     last_ring_at: iso(bell.last_at),
     created_at: iso(bell.created_at)!,
     updated_at: iso(bell.updated_at)!,
@@ -521,6 +660,7 @@ function showRing(ring: RingRow): Ring {
     bell: ring.bell,
     status: ring.status,
     due_at: iso(ring.due_at)!,
+    missed_times: ring.missed_times,
     next_try_at: iso(ring.next_at),
     attempts: ring.attempts,
     deliveries: ring.deliveries,

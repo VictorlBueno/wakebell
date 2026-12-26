@@ -94,6 +94,12 @@ export function parseTime(value: unknown, field: string, timezone: string): numb
   return before + shift(before) !== wall && after + shift(after) === wall ? after : before;
 }
 
+/** A time, or a day: its first moment. */
+export function parseDayOrTime(value: unknown, field: string, timezone: string): number {
+  const day = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
+  return parseTime(day ? `${value.trim()}T00:00` : value, field, timezone);
+}
+
 export function checkCron(expression: unknown, timezone: string): string {
   if (typeof expression !== "string") return invalid("cron", 'write five fields, such as "0 9 * * 1-5"');
   const text = expression.trim().replace(/\s+/g, " ");
@@ -161,6 +167,15 @@ export function nextRing(s: Schedule, after: number): number | null {
     from = allowed - 1;
   }
   return null;
+}
+
+/** The times this schedule rings from `since` on, before `end`; it stops counting at `most`. */
+export function countRings(s: Schedule, since: number, end: number, most: number): number {
+  let count = 0;
+  for (let next = nextRing(s, since - 1); next !== null && next < end && count < most; count++) {
+    next = nextRing(s, next);
+  }
+  return count;
 }
 
 /** The latest time this schedule rang from `since` (a time it does ring) to `now`. */

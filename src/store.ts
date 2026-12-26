@@ -9,6 +9,8 @@ export interface BellRow {
   id: string;
   status: BellStatus;
   next_at: number | null;
+  /** The time the next ring had before it was moved. */
+  moved_from: number | null;
   last_at: number | null;
   definition: Definition;
   created_at: number;
@@ -20,6 +22,7 @@ export interface RingRow {
   bell: string;
   status: RingStatus;
   due_at: number;
+  missed_times: number;
   next_at: number | null;
   attempts: number;
   /** Failed calls in a row. */
@@ -39,6 +42,7 @@ const SCHEMA = `
     id TEXT PRIMARY KEY,
     status TEXT NOT NULL,
     next_at INTEGER,
+    moved_from INTEGER,
     last_at INTEGER,
     definition TEXT NOT NULL,
     created_at INTEGER NOT NULL,
@@ -52,6 +56,7 @@ const SCHEMA = `
     bell TEXT NOT NULL REFERENCES bells (id) ON DELETE CASCADE,
     status TEXT NOT NULL,
     due_at INTEGER NOT NULL,
+    missed_times INTEGER NOT NULL,
     next_at INTEGER,
     attempts INTEGER NOT NULL DEFAULT 0,
     failures INTEGER NOT NULL DEFAULT 0,
@@ -153,14 +158,16 @@ export class Store {
 
   saveBell(bell: BellRow): void {
     this.#sql(
-      `INSERT INTO bells (id, status, next_at, last_at, definition, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO bells (id, status, next_at, moved_from, last_at, definition, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET status = excluded.status, next_at = excluded.next_at,
-         last_at = excluded.last_at, definition = excluded.definition, updated_at = excluded.updated_at`,
+         moved_from = excluded.moved_from, last_at = excluded.last_at, definition = excluded.definition,
+         updated_at = excluded.updated_at`,
     ).run(
       bell.id,
       bell.status,
       bell.next_at,
+      bell.moved_from,
       bell.last_at,
       JSON.stringify(bell.definition),
       bell.created_at,
@@ -206,13 +213,46 @@ export class Store {
     return this.#rings("WHERE next_at <= ? ORDER BY next_at, number LIMIT ?", now, limit);
   }
 
+  /** Rings to be called again in a period, unless the bell rings before and takes their place. */
+  comingRings(from: number, to: number, limit: number): RingRow[] {
+    return this.#rings(
+      `WHERE next_at >= ? AND next_at < ?
+       AND next_at < coalesce((SELECT next_at FROM bells WHERE id = rings.bell), next_at + 1)
+       ORDER BY next_at, number LIMIT ?`,
+      from,
+      to,
+      limit,
+    );
+  }
+
   addRing(
-    ring: Pick<RingRow, "id" | "bell" | "status" | "due_at" | "next_at" | "created_at" | "finished_at">,
+    ring: Pick<
+      RingRow,
+      "id" | "bell" | "status" | "due_at" | "missed_times" | "next_at" | "created_at" | "finished_at"
+    >,
   ): void {
     this.#sql(
-      `INSERT INTO rings (id, bell, status, due_at, next_at, created_at, finished_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(ring.id, ring.bell, ring.status, ring.due_at, ring.next_at, ring.created_at, ring.finished_at);
+      `INSERT INTO rings (id, bell, status, due_at, missed_times, next_at, created_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      ring.id,
+      ring.bell,
+      ring.status,
+      ring.due_at,
+      ring.missed_times,
+      ring.next_at,
+      ring.created_at,
+      ring.finished_at,
+    );
+  }
+
+  /** The times of a bell that wait to be told to the agent for the first time. */
+  untoldTimes(bell: string): number {
+    const row = this.#sql(
+      `SELECT coalesce(sum(missed_times + 1), 0) AS times FROM rings
+       WHERE bell = ? AND status = 'pending' AND deliveries = 0`,
+    ).get(bell);
+    return Number(row!.times);
   }
 
   updateRing(id: string, change: Partial<Omit<RingRow, "id" | "bell">>): void {

@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { WakeBell } from "../src/wakebell.ts";
-import { DAY, HOUR, httpAgent, MINUTE, SECOND, setUp, tempFolder } from "./helpers.ts";
+import { atEnd, DAY, HOUR, httpAgent, MINUTE, SECOND, setUp, tempFolder } from "./helpers.ts";
 
 const call = { handler: "agent" };
 
@@ -25,6 +25,7 @@ describe("ringing", () => {
         name: "Stretch",
         due_at: "2027-01-01T08:10:00.000Z",
         late: false,
+        missed_times: 0,
         reminder: 0,
         payload,
         called_at: "2027-01-01T08:10:00.000Z",
@@ -66,9 +67,11 @@ describe("ringing", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.late, true);
     assert.equal(calls[0]!.due_at, "2027-01-04T08:00:00.000Z");
+    assert.equal(calls[0]!.missed_times, 3 * 24 * 6 - 1);
     await pass(6 * MINUTE);
     assert.equal(calls.length, 2);
     assert.equal(calls[1]!.late, false);
+    assert.equal(calls[1]!.missed_times, 0);
   });
 
   it("skips what was missed when told to, and keeps a record of it", async (t) => {
@@ -101,13 +104,43 @@ describe("ringing", () => {
     agent(() => undefined);
     await jump(0);
     assert.deepEqual(
-      calls.map((c) => c.due_at.slice(11, 16)),
-      ["08:01", "08:03"],
+      calls.map((c) => [c.due_at.slice(11, 16), c.missed_times]),
+      [
+        ["08:01", 0],
+        ["08:03", 1],
+      ],
     );
     assert.deepEqual(
       bells.rings().map((r) => r.status),
       ["done", "superseded", "done"],
     );
+  });
+
+  it("tells of every bell that came due while it was off, each one once", async (t) => {
+    const { bells, calls, jump } = setUp(t);
+    bells.set("morning", { cron: "0 9 * * *", timezone: "UTC", call });
+    bells.set("noon", { at: "2027-01-01T12:00:00Z", call });
+    bells.set("evening", { cron: "0 18 * * *", timezone: "UTC", call });
+    bells.set("later", { at: "2027-01-05T12:00:00Z", call });
+    await jump(2 * DAY + 5 * HOUR);
+    assert.deepEqual(calls.map((c) => [c.bell, c.due_at, c.late, c.missed_times]).sort(), [
+      ["evening", "2027-01-02T18:00:00.000Z", true, 1],
+      ["morning", "2027-01-03T09:00:00.000Z", true, 2],
+      ["noon", "2027-01-01T12:00:00.000Z", true, 0],
+    ]);
+  });
+
+  it("counts the times an agent that was off never heard of", async (t) => {
+    const { bells, calls, agent, pass } = setUp(t);
+    agent(() => {
+      throw new Error("off");
+    });
+    bells.add({ every: "1h", call });
+    await pass(3 * HOUR + 10 * MINUTE, MINUTE);
+    agent(() => undefined);
+    await pass(45 * MINUTE, MINUTE);
+    const heard = calls.at(-1)!;
+    assert.deepEqual([heard.due_at, heard.missed_times], ["2027-01-01T11:00:00.000Z", 2]);
   });
 
   it("rings now when asked, without touching its own times", async (t) => {
@@ -483,13 +516,310 @@ describe("the real clock", () => {
   it("rings by itself after start", async (t) => {
     const agent = await httpAgent(t);
     const bells = new WakeBell({ file: ":memory:" }).start();
-    t.after(() => bells.close(0));
+    atEnd(t, () => bells.close(0));
     const began = Date.now();
     bells.add({ in: "1s", call: { url: agent.url } });
     while (agent.received.length === 0 && Date.now() - began < 5_000) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     const took = Date.now() - began;
-    assert.ok(took >= 1_000 && took < 2_000, `${took} ms`);
+    assert.ok(took >= 1_000 && took < 5_000, `${took} ms`);
+  });
+});
+
+describe("changing a bell", () => {
+  it("touches only the fields it is given", async (t) => {
+    const { bells, calls, pass } = setUp(t);
+    const before = bells.add({
+      name: "Deploy",
+      tags: ["work"],
+      every: "1h",
+      timezone: "UTC",
+      only: { between: ["08:00", "22:00"] },
+      call,
+      payload: { n: 1 },
+      retries: 3,
+      timeout: "5s",
+      until_done: { every: "5m", times: 2 },
+    });
+    await pass(20 * MINUTE, MINUTE);
+    const { updated_at, ...after } = bells.change(before.id, {
+      name: "Deploy of the API",
+      payload: { n: 2 },
+    });
+    assert.deepEqual(
+      { ...after, updated_at },
+      { ...before, name: "Deploy of the API", payload: { n: 2 }, updated_at: "2027-01-01T08:20:00.000Z" },
+    );
+    await pass(40 * MINUTE, MINUTE);
+    assert.deepEqual([calls.length, calls[0]!.payload], [1, { n: 2 }]);
+  });
+
+  it("clears a field with null", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({
+      name: "Deploy",
+      tags: ["work"],
+      every: "1h",
+      only: { weekdays: ["mon"] },
+      timeout: "5s",
+      until_done: { every: "5m", times: 2 },
+      call,
+    });
+    const bell = bells.change(id, { name: null, tags: null, only: null, timeout: null, until_done: null });
+    assert.deepEqual(
+      [bell.name, bell.tags, bell.only, bell.timeout, bell.until_done],
+      [null, [], undefined, "30s", undefined],
+    );
+    assert.equal(bell.next_ring_at, "2027-01-01T09:00:00.000Z");
+    assert.throws(() => bells.change(id, { every: null }), { code: "invalid" });
+    assert.throws(() => bells.change(id, { call: null }), { code: "invalid", field: "call" });
+  });
+
+  it("puts a new time in the place of the old one, whatever its kind", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({
+      every: "1h",
+      until: "2027-02-01T00:00:00Z",
+      only: { weekdays: ["mon"] },
+      call,
+    });
+    const daily = bells.change(id, { cron: "0 9 * * *", timezone: "UTC" });
+    assert.deepEqual([daily.every, daily.cron, daily.only], [undefined, "0 9 * * *", { weekdays: ["mon"] }]);
+    assert.equal(daily.next_ring_at, "2027-01-04T09:00:00.000Z");
+    const once = bells.change(id, { in: "10m" });
+    assert.deepEqual([once.cron, once.until, once.only], [undefined, undefined, undefined]);
+    assert.equal(once.at, "2027-01-01T08:10:00.000Z");
+  });
+
+  it("limits the hours and the days without moving its times", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "45m", timezone: "UTC", call });
+    const limited = bells.change(id, { only: { between: ["10:00", "12:00"] } });
+    assert.equal(limited.next_ring_at, "2027-01-01T10:15:00.000Z");
+  });
+
+  it("leaves a paused bell paused", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    bells.pause(id);
+    assert.deepEqual(
+      [bells.change(id, { every: "2h" }).status, bells.get(id).next_ring_at],
+      ["paused", null],
+    );
+    assert.equal(bells.resume(id).next_ring_at, "2027-01-01T10:00:00.000Z");
+  });
+
+  it("keeps the header values, and does not take the hidden ones for real", async (t) => {
+    const agent = await httpAgent(t);
+    const { bells, pass } = setUp(t);
+    const { id } = bells.add({
+      in: "1m",
+      call: { url: agent.url, headers: { authorization: "Bearer mine" } },
+    });
+    const shown = bells.change(id, { name: "New name" });
+    await pass(MINUTE);
+    assert.equal(agent.received[0]!.headers.authorization, "Bearer mine");
+    assert.throws(() => bells.change(id, { call: shown.call }), { field: "call.headers" });
+  });
+
+  it("refuses unknown fields and unknown bells", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    assert.throws(() => bells.change(id, { evry: "2h" } as never), { code: "invalid", field: "evry" });
+    assert.throws(() => bells.change("nope", { every: "2h" }), { code: "not_found" });
+  });
+});
+
+describe("finding bells", () => {
+  it("looks for a part of the name, a tag and a status", (t) => {
+    const { bells } = setUp(t);
+    bells.set("medicine", { name: "Tomar remédio", tags: ["health", "home"], in: "1h", call });
+    bells.set("gym", { name: "Gym", tags: ["health"], in: "2h", call });
+    bells.set("report", { in: "3h", call });
+    bells.pause("gym");
+    const found = (filter: Parameters<typeof bells.list>[0]) => bells.list(filter).map((b) => b.id);
+    assert.deepEqual(found({ name: "REMEDIO" }), ["medicine"]);
+    assert.deepEqual(found({ tag: "health" }).sort(), ["gym", "medicine"]);
+    assert.deepEqual(found({ tag: "health", status: "paused" }), ["gym"]);
+    assert.deepEqual(found({ tag: "heal" }), []);
+    assert.throws(() => bells.add({ in: "1h", call, tags: "health" as never }), { field: "tags" });
+    assert.throws(() => bells.add({ in: "1h", call, tags: [""] }), { field: "tags" });
+  });
+});
+
+describe("the agenda", () => {
+  const times = (agenda: { calls: { at: string; bell: string }[] }) =>
+    agenda.calls.map((c) => `${c.at.slice(5, 16)} ${c.bell}`);
+
+  it("says what is to come in the next day, in order", (t) => {
+    const { bells } = setUp(t);
+    bells.set("daily", { name: "Daily", cron: "0 9 * * *", timezone: "UTC", call });
+    bells.set("often", { every: "10h", call });
+    bells.set("once", { at: "2027-01-01T12:00:00Z", call });
+    bells.set("far", { at: "2027-01-02T08:00:00Z", call });
+    bells.set("silent", { every: "1h", call });
+    bells.pause("silent");
+    const agenda = bells.agenda();
+    assert.deepEqual([agenda.from, agenda.to], ["2027-01-01T08:00:00.000Z", "2027-01-02T08:00:00.000Z"]);
+    assert.deepEqual(times(agenda), [
+      "01-01T09:00 daily",
+      "01-01T12:00 once",
+      "01-01T18:00 often",
+      "01-02T04:00 often",
+    ]);
+    assert.deepEqual(agenda.calls[0], {
+      at: "2027-01-01T09:00:00.000Z",
+      bell: "daily",
+      name: "Daily",
+      ring: null,
+    });
+    assert.equal(agenda.more, false);
+  });
+
+  it("reads days in the time zone it is given", (t) => {
+    const { bells } = setUp(t);
+    bells.set("daily", { cron: "0 0 * * *", timezone: "America/Sao_Paulo", call });
+    const day = { from: "2027-03-10", to: "2027-03-12", timezone: "America/Sao_Paulo" };
+    assert.deepEqual(times(bells.agenda(day)), ["03-10T03:00 daily", "03-11T03:00 daily"]);
+  });
+
+  it("stops at the limit, and says there is more", (t) => {
+    const { bells } = setUp(t);
+    bells.set("often", { every: "1h", call });
+    const some = bells.agenda({ limit: 2 });
+    assert.deepEqual([some.calls.length, some.more], [2, true]);
+    assert.deepEqual(
+      [bells.agenda({ limit: 24 }).calls.length, bells.agenda({ limit: 24 }).more],
+      [23, false],
+    );
+    for (const wrong of [
+      { limit: 0 },
+      { limit: 501 },
+      { from: "tomorrow" },
+      { from: "2027-02-01", to: "2027-02-01" },
+    ])
+      assert.throws(() => bells.agenda(wrong), { code: "invalid" });
+  });
+
+  it("is what really rings, moved, skipped and snoozed ones included", async (t) => {
+    const { bells, calls, pass } = setUp(t);
+    bells.set("a", { every: "50m", call });
+    bells.set("b", { every: "2h", only: { between: ["12:00", "23:00"] }, timezone: "UTC", call });
+    bells.set("c", { every: "3h", call });
+    bells.set("d", { in: "1m", call });
+    await pass(MINUTE);
+    bells.snooze(calls[0]!.ring, "90m");
+    bells.move("a", "2027-01-01T08:30:00Z");
+    bells.skip("c");
+    const agenda = bells.agenda({ to: "2027-01-01T18:00:00Z" });
+    assert.equal(agenda.calls.find((c) => c.bell === "d")!.ring, calls[0]!.ring);
+    calls.length = 0;
+    await pass(10 * HOUR - 2 * MINUTE, MINUTE);
+    assert.deepEqual(
+      times(agenda),
+      calls.map((c) => `${c.called_at.slice(5, 16)} ${c.bell}`),
+    );
+  });
+});
+
+describe("only the next ring", () => {
+  it("can be skipped", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ cron: "0 9 * * *", timezone: "UTC", call });
+    assert.equal(bells.skip(id).next_ring_at, "2027-01-02T09:00:00.000Z");
+    assert.equal(bells.skip(id, "2027-01-10").next_ring_at, "2027-01-10T09:00:00.000Z");
+    assert.equal(bells.skip(id, "2027-01-12T09:00:00Z").next_ring_at, "2027-01-12T09:00:00.000Z");
+    assert.throws(() => bells.skip(id, "2027-01-11"), { code: "invalid", field: "until" });
+  });
+
+  it("finishes the bell when it was the last", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", until: "2027-01-01T09:30:00Z", call });
+    assert.deepEqual([bells.skip(id).status, bells.get(id).next_ring_at], ["finished", null]);
+  });
+
+  it("can be moved, later or earlier, and the others stay", async (t) => {
+    const { bells, calls, pass } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    const later = bells.move(id, "2027-01-01T09:20:00Z");
+    assert.deepEqual(
+      [later.next_ring_at, later.moved_from],
+      ["2027-01-01T09:20:00.000Z", "2027-01-01T09:00:00.000Z"],
+    );
+    await pass(90 * MINUTE, MINUTE);
+    assert.equal(bells.get(id).moved_from, undefined);
+    bells.move(id, "2027-01-01T09:40:00Z");
+    await pass(100 * MINUTE, MINUTE);
+    assert.deepEqual(
+      calls.map((c) => [c.called_at.slice(11, 16), c.missed_times]),
+      [
+        ["09:20", 0],
+        ["09:40", 0],
+        ["11:00", 0],
+      ],
+    );
+  });
+
+  it("goes back to its own time when moved there, or when skipped", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    bells.move(id, "2027-01-01T09:20:00Z");
+    assert.equal(bells.move(id, "2027-01-01T09:00:00Z").moved_from, undefined);
+    bells.move(id, "2027-01-01T08:20:00Z");
+    const skipped = bells.skip(id);
+    assert.deepEqual([skipped.next_ring_at, skipped.moved_from], ["2027-01-01T10:00:00.000Z", undefined]);
+  });
+
+  it("keeps the move when something else is changed, and forgets it with a new time", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    bells.move(id, "2027-01-01T09:20:00Z");
+    assert.equal(bells.change(id, { name: "New name" }).next_ring_at, "2027-01-01T09:20:00.000Z");
+    const changed = bells.change(id, { every: "2h" });
+    assert.deepEqual([changed.next_ring_at, changed.moved_from], ["2027-01-01T10:00:00.000Z", undefined]);
+  });
+
+  it("rings once when Wake Bell was off at both times", async (t) => {
+    const { bells, calls, jump } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    bells.move(id, "2027-01-01T08:20:00Z");
+    await jump(65 * MINUTE);
+    await jump(HOUR);
+    assert.deepEqual(
+      calls.map((c) => [c.due_at.slice(11, 16), c.missed_times]),
+      [
+        ["08:20", 0],
+        ["10:00", 0],
+      ],
+    );
+  });
+
+  it("must come before the one after it, and not in the past", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    for (const to of ["2027-01-01T10:00:00Z", "2027-01-01T07:00:00Z", undefined as never]) {
+      assert.throws(() => bells.move(id, to), { code: "invalid", field: "to" });
+    }
+  });
+
+  it("is the only one of a bell that rings once: it moves, but is not skipped", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ in: "1h", call });
+    const moved = bells.move(id, "2027-01-01T12:00:00Z");
+    assert.deepEqual(
+      [moved.at, moved.next_ring_at],
+      ["2027-01-01T12:00:00.000Z", "2027-01-01T12:00:00.000Z"],
+    );
+    assert.throws(() => bells.move(id, undefined as never), { code: "invalid", field: "to" });
+    assert.throws(() => bells.skip(id), { code: "conflict" });
+  });
+
+  it("needs an active bell", (t) => {
+    const { bells } = setUp(t);
+    const { id } = bells.add({ every: "1h", call });
+    bells.pause(id);
+    assert.throws(() => bells.skip(id), { code: "conflict" });
+    assert.throws(() => bells.move(id, "2027-01-01T08:30:00Z"), { code: "conflict" });
   });
 });

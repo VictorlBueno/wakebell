@@ -78,6 +78,22 @@
             "schema": {
               "enum": ["active", "paused", "finished"]
             }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "A part of the name. Capitals and accents do not matter.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "One of its tags.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -224,6 +240,45 @@
           }
         }
       },
+      "patch": {
+        "operationId": "changeBell",
+        "summary": "Change only some fields of a bell",
+        "description": "The fields left out stay as they are, and `null` clears one. A new time takes the place of the old one, whatever its kind. A paused bell stays paused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BellChanges"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
       "delete": {
         "operationId": "removeBell",
         "summary": "Remove a bell and the history of its rings",
@@ -316,6 +371,126 @@
         }
       }
     },
+    "/v1/bells/{id}/skip": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the bell",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "skipBell",
+        "summary": "Leave out the next ring of a repeating bell",
+        "description": "With `until`, all the rings before that time. The body may be empty.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "until": {
+                    "type": "string",
+                    "description": "An ISO 8601 time or day. It rings again from then on.",
+                    "examples": ["2027-02-01"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/v1/bells/{id}/move": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the bell",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "moveBell",
+        "summary": "Give only the next ring another time",
+        "description": "It must come before the ring after it. The other rings stay as they are.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["to"],
+                "additionalProperties": false,
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "description": "An ISO 8601 time. Without an offset it is read in the time zone of the bell.",
+                    "examples": ["2027-01-31T10:30"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bell",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bell"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
     "/v1/bells/{id}/ring": {
       "parameters": [
         {
@@ -347,6 +522,67 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/agenda": {
+      "get": {
+        "operationId": "readAgenda",
+        "summary": "What is to come in a period, the earliest first",
+        "description": "The next day by default. What already rang is in `/v1/rings`.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "An ISO 8601 time or day. Now by default.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "An ISO 8601 time or day, not included. One day after `from` by default.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timezone",
+            "in": "query",
+            "description": "For times without an offset. The computer's own by default.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agenda",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agenda"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Invalid"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -518,7 +754,8 @@
                     "description": "How long from now.",
                     "examples": ["10m", "1h30m"]
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           }
@@ -681,6 +918,16 @@
             "type": ["string", "null"],
             "maxLength": 200
           },
+          "tags": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 50
+            },
+            "description": "Labels to find it by.",
+            "examples": [["health"]]
+          },
           "at": {
             "type": "string",
             "description": "Once, at this ISO 8601 time. Without an offset it is read in `timezone`.",
@@ -793,11 +1040,163 @@
           }
         ]
       },
+      "BellChanges": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The fields of a bell to change. `null` clears one.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/name"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/tags"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/at"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/in"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "every": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/every"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cron": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/cron"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/timezone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "until": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/until"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "only": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/only"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "call": {
+            "$ref": "#/components/schemas/BellInput/properties/call"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/BellInput/properties/payload"
+          },
+          "missed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/missed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retries": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/retries"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/timeout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "until_done": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BellInput/properties/until_done"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "examples": [
+          {
+            "every": "2h"
+          },
+          {
+            "only": null
+          }
+        ]
+      },
       "Bell": {
         "type": "object",
         "required": [
           "id",
           "name",
+          "tags",
           "status",
           "timezone",
           "call",
@@ -816,6 +1215,12 @@
           },
           "name": {
             "type": ["string", "null"]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "status": {
             "enum": ["active", "paused", "finished"]
@@ -912,6 +1317,11 @@
             "type": ["string", "null"],
             "format": "date-time"
           },
+          "moved_from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only when the next ring was moved: the time it had."
+          },
           "last_ring_at": {
             "type": ["string", "null"],
             "format": "date-time"
@@ -933,6 +1343,7 @@
           "bell",
           "status",
           "due_at",
+          "missed_times",
           "next_try_at",
           "attempts",
           "deliveries",
@@ -966,6 +1377,10 @@
             "format": "date-time",
             "description": "When it should ring."
           },
+          "missed_times": {
+            "type": "integer",
+            "description": "Earlier times of the bell the agent was never told of, because this ring took their place. Up to 1000."
+          },
           "next_try_at": {
             "type": ["string", "null"],
             "format": "date-time",
@@ -994,10 +1409,51 @@
           }
         }
       },
+      "Agenda": {
+        "type": "object",
+        "required": ["from", "to", "calls", "more"],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["at", "bell", "name", "ring"],
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "bell": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": ["string", "null"]
+                },
+                "ring": {
+                  "type": ["string", "null"],
+                  "description": "Set when it is a ring called again: snoozed, not done yet, or not delivered."
+                }
+              }
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "There are more than `limit` in this period."
+          }
+        }
+      },
       "RingMessage": {
         "type": "object",
         "description": "What the agent receives.",
-        "required": ["ring", "bell", "name", "due_at", "late", "reminder", "payload"],
+        "required": ["ring", "bell", "name", "due_at", "late", "missed_times", "reminder", "payload"],
         "properties": {
           "ring": {
             "type": "string"
@@ -1015,6 +1471,10 @@
           "late": {
             "type": "boolean",
             "description": "It rings more than a minute after its time."
+          },
+          "missed_times": {
+            "type": "integer",
+            "description": "Earlier times of the same bell this ring stands for: they came due while Wake Bell or the agent was off."
           },
           "reminder": {
             "type": "integer",
