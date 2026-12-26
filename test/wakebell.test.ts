@@ -513,6 +513,25 @@ describe("the real clock", () => {
     assert.throws(() => new WakeBell({ file: ":memory:", checkEvery: "2d" }), { field: "checkEvery" });
   });
 
+  it("rings on time when a timer fires a moment early", async (t) => {
+    let time = Date.parse("2027-01-01T08:00:00Z");
+    const timers: { fire: () => void; wait: number }[] = [];
+    t.mock.method(globalThis, "setTimeout", (fire: () => void, wait: number) => timers.push({ fire, wait }));
+    // Every look at the clock takes a millisecond, so a ring can come due between two of them.
+    const bells = new WakeBell({ file: ":memory:", now: () => time++ }).start();
+    const rung: string[] = [];
+    bells.handle("agent", (ring) => void rung.push(ring.due_at));
+    const due = bells.add({ in: "5s", call: { handler: "agent" } }).next_ring_at!;
+    time = Date.parse(due) - 2;
+    timers.at(-1)!.fire();
+    assert.equal(rung.length, 0);
+    assert.equal(timers.at(-1)!.wait, 0);
+    timers.at(-1)!.fire();
+    await bells.settled();
+    assert.deepEqual(rung, [due]);
+    await bells.close();
+  });
+
   it("rings by itself after start", async (t) => {
     const agent = await httpAgent(t);
     const bells = new WakeBell({ file: ":memory:" }).start();

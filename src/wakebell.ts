@@ -595,7 +595,7 @@ export class WakeBell {
     if (call) call.cancelled = true;
   }
 
-  #wake(justRan = false): void {
+  #wake(ranAt = Number.NEGATIVE_INFINITY): void {
     if (!this.#started || this.#closing) return;
     clearTimeout(this.#timer);
     const next = this.#store.nextMoment();
@@ -605,14 +605,16 @@ export class WakeBell {
       return;
     }
     const left = next - this.#now();
-    // What is still due right after a tick waits for a call to end, which wakes it up.
+    // What was due at the last tick and still is waits for a call to end, which wakes it up.
+    // What came due since then rings now: timers may fire a moment early.
     // Timers stand still while a computer sleeps, so none is longer than `checkEvery`.
-    const wait = left <= 0 && justRan ? this.#checkEvery : Math.min(Math.max(left, 0), this.#checkEvery);
+    const wait = next <= ranAt ? this.#checkEvery : Math.min(Math.max(left, 0), this.#checkEvery);
     this.#timer = setTimeout(() => {
+      const now = this.#now();
       try {
         this.tick();
       } finally {
-        this.#wake(true);
+        this.#wake(now);
       }
     }, wait);
   }
