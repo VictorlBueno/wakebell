@@ -3,6 +3,9 @@
 **Scheduler for Agents.** A local alarm clock for AI agents: they set the time, Wake Bell calls them back when it's due. No AI inside, no tokens spent waiting.
 
 [![CI](https://github.com/VictorlBueno/wakebell/actions/workflows/ci.yml/badge.svg)](https://github.com/VictorlBueno/wakebell/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/wakebell)](https://www.npmjs.com/package/wakebell)
+[![Downloads](https://img.shields.io/npm/dm/wakebell)](https://www.npmjs.com/package/wakebell)
+[![1 dependency](https://img.shields.io/badge/dependencies-1-brightgreen.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node 22.13+](https://img.shields.io/badge/node-%E2%89%A5%2022.13-brightgreen.svg)](package.json)
 
