@@ -61,6 +61,10 @@ jobs:
           node-version: 22.13.0
           cache: npm
       - run: npm ci
+      - run: npm test
+        env:
+          # This version runs TypeScript only when asked, and says so on every start.
+          NODE_OPTIONS: --experimental-strip-types --disable-warning=ExperimentalWarning
       - run: npm pack --pack-destination "$RUNNER_TEMP"
       - run: npm install --global "$RUNNER_TEMP"/wakebell-*.tgz
       - name: Set a bell and wait for its ring

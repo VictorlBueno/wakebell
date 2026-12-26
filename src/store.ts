@@ -118,6 +118,7 @@ export class Store {
     }
   }
 
+  /** Only plain `?` in the queries: Node 22.13 cannot fill numbered ones, such as `?1`. */
   #sql(sql: string): StatementSync {
     let statement = this.#statements.get(sql);
     if (!statement) {
@@ -189,10 +190,14 @@ export class Store {
 
   /** The latest first. */
   rings(filter: { bell?: string; status?: RingStatus; limit: number }): RingRow[] {
+    const bell = filter.bell ?? null;
+    const status = filter.status ?? null;
     return this.#rings(
-      "WHERE (?1 IS NULL OR bell = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY number DESC LIMIT ?3",
-      filter.bell ?? null,
-      filter.status ?? null,
+      "WHERE (? IS NULL OR bell = ?) AND (? IS NULL OR status = ?) ORDER BY number DESC LIMIT ?",
+      bell,
+      bell,
+      status,
+      status,
       filter.limit,
     );
   }
@@ -237,9 +242,9 @@ export class Store {
 
   forgetRings(bell: string, keep: number): void {
     this.#sql(
-      `DELETE FROM rings WHERE bell = ?1 AND finished_at IS NOT NULL AND number <= (
-         SELECT number FROM rings WHERE bell = ?1 ORDER BY number DESC LIMIT 1 OFFSET ?2)`,
-    ).run(bell, keep);
+      `DELETE FROM rings WHERE bell = ? AND finished_at IS NOT NULL AND number <= (
+         SELECT number FROM rings WHERE bell = ? ORDER BY number DESC LIMIT 1 OFFSET ?)`,
+    ).run(bell, bell, keep);
   }
 
   /** Rings whose call was cut by a crash or a power failure go back to the queue. */
